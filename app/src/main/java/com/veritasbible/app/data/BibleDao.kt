@@ -21,14 +21,25 @@ interface BibleDao {
     @Update
     suspend fun updateVerse(verse: BibleVerse)
 
-    @Query("SELECT * FROM bible_verses WHERE text LIKE '%' || :query || '%' OR textEn LIKE '%' || :query || '%' ORDER BY bookId ASC, chapter ASC, verse ASC")
-    fun searchVersesFlow(query: String): Flow<List<BibleVerse>>
+    @Query("SELECT * FROM bible_verses WHERE highlightColor IS NOT NULL")
+    suspend fun getHighlightedVerses(): List<BibleVerse>
+
+    /**
+     * [escapedQuery] 는 [escapeLikePattern] 으로 `%`·`_`·`\` 를 이스케이프한 값이어야 한다.
+     * 그래야 사용자가 입력한 `%`, `_` 가 와일드카드가 아니라 글자 그대로 검색된다.
+     */
+    @Query("SELECT * FROM bible_verses WHERE text LIKE '%' || :escapedQuery || '%' ESCAPE '\\' OR textEn LIKE '%' || :escapedQuery || '%' ESCAPE '\\' ORDER BY bookId ASC, chapter ASC, verse ASC")
+    fun searchVersesFlow(escapedQuery: String): Flow<List<BibleVerse>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVerses(verses: List<BibleVerse>)
 
     @Query("SELECT COUNT(*) FROM bible_verses")
     suspend fun countVerses(): Int
+
+    /** 일부만 들어간 성경을 이어 채울 때 이미 있는 절을 가려내기 위한 키 목록. */
+    @Query("SELECT bookId, chapter, verse FROM bible_verses")
+    suspend fun getVerseKeys(): List<VerseKeyRow>
 
     @Query("DELETE FROM bible_verses")
     suspend fun deleteAllVerses()
@@ -55,6 +66,24 @@ interface BibleDao {
 
     @Query("SELECT COUNT(*) FROM bible_verses WHERE paragraphStart = 1")
     suspend fun countParagraphStarts(): Int
+}
+
+/** (책, 장, 절) 키 1행. */
+data class VerseKeyRow(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int
+)
+
+/**
+ * LIKE 패턴 안에서 사용자 입력을 글자 그대로 쓰도록 이스케이프한다. 이스케이프 문자는 `\`.
+ * 예: `50%` → `50\%`, `a_b` → `a\_b`.
+ */
+fun escapeLikePattern(raw: String): String = buildString(raw.length) {
+    for (ch in raw) {
+        if (ch == '\\' || ch == '%' || ch == '_') append('\\')
+        append(ch)
+    }
 }
 
 /** 책 카탈로그 1행. UI 가 한·영 책 이름을 빠르게 룩업하기 위함. */
