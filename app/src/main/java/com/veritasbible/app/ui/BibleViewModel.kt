@@ -126,7 +126,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             _isPrepopulating.value = true
 
             val existing = db.bibleDao().countVerses()
-            if (existing == 0) {
+            // 0 뿐 아니라 첫 실행 가져오기가 중간에 끊겨 일부만 들어간 경우에도 이어서 채운다.
+            if (com.veritasbible.app.data.BibleDataPrepopulator.needsPrepopulation(existing)) {
                 // First launch: stream bundled bible.json into Room with real progress
                 _downloadStatus.value = if (_appLanguage.value == "EN") {
                     "Preparing offline scripture library..."
@@ -225,11 +226,19 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------ READER ACTIONS ------------------
 
-    fun selectBook(book: String) {
-        viewModelScope.launch {
-            _currentBook.value = book
+    private var chaptersListJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * 책과 장을 함께 고른다. 장은 코루틴 밖에서 즉시 설정한다.
+     * 예전에는 장 목록을 IO 에서 읽은 뒤 장을 1 로 덮어써서, 검색 결과·메모의
+     * "본문으로 이동"(selectBook 직후 selectChapter)이 항상 1장으로 가는 문제가 있었다.
+     */
+    fun selectBook(book: String, chapter: Int = 1) {
+        _currentBook.value = book
+        _currentChapter.value = chapter
+        chaptersListJob?.cancel()
+        chaptersListJob = viewModelScope.launch {
             updateChaptersList(book)
-            _currentChapter.value = 1
         }
     }
 

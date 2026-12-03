@@ -161,8 +161,7 @@ fun NotesScreen(
                         NoteItemCard(
                             note = note,
                             onGoToScripture = {
-                                viewModel.selectBook(note.book)
-                                viewModel.selectChapter(note.chapter)
+                                viewModel.selectBook(note.book, note.chapter)
                                 onNavigateToReader()
                             },
                             onDelete = {

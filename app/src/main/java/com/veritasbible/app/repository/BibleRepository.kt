@@ -1,6 +1,7 @@
 package com.veritasbible.app.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.veritasbible.app.data.*
 import com.veritasbible.app.study.repository.StudyBackup
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,7 @@ class BibleRepository(
     }
 
     fun searchVerses(query: String): Flow<List<BibleVerse>> {
-        return bibleDao.searchVersesFlow(query).flowOn(Dispatchers.IO)
+        return bibleDao.searchVersesFlow(escapeLikePattern(query)).flowOn(Dispatchers.IO)
     }
 
     suspend fun ensurePrepopulated(onProgress: suspend (Float, String) -> Unit = { _, _ -> }) =
@@ -240,87 +241,89 @@ class BibleRepository(
 
             val backupObj = JSONObject(decryptedPayload)
 
-            // 1. Restore Notes
-            if (backupObj.has("notes")) {
-                noteDao.deleteAllNotes()
-                val notesArr = backupObj.getJSONArray("notes")
-                val notesList = mutableListOf<Note>()
-                for (i in 0 until notesArr.length()) {
-                    val nObj = notesArr.getJSONObject(i)
-                    notesList.add(Note(
-                        verseId = nObj.getInt("verseId"),
-                        book = nObj.getString("book"),
-                        chapter = nObj.getInt("chapter"),
-                        verse = nObj.getInt("verse"),
-                        content = nObj.getString("content"),
-                        createdAt = nObj.getLong("createdAt")
-                    ))
+            // 기존 데이터를 지운 뒤 백업 항목을 읽다가 형식 오류(키 누락 등)가 나면
+            // 지운 데이터만 사라지지 않도록, 복원 전체를 한 트랜잭션으로 묶어 실패 시 롤백한다.
+            database.withTransaction {
+                // 1. Restore Notes
+                if (backupObj.has("notes")) {
+                    noteDao.deleteAllNotes()
+                    val notesArr = backupObj.getJSONArray("notes")
+                    val notesList = mutableListOf<Note>()
+                    for (i in 0 until notesArr.length()) {
+                        val nObj = notesArr.getJSONObject(i)
+                        notesList.add(Note(
+                            verseId = nObj.getInt("verseId"),
+                            book = nObj.getString("book"),
+                            chapter = nObj.getInt("chapter"),
+                            verse = nObj.getInt("verse"),
+                            content = nObj.getString("content"),
+                            createdAt = nObj.getLong("createdAt")
+                        ))
+                    }
+                    noteDao.insertNotes(notesList)
                 }
-                noteDao.insertNotes(notesList)
-            }
 
-            // 2. Restore Highlights
-            // Clear current highlights first
-            val currentVerses = bibleDao.getAllVersesFlow().first()
-            for (v in currentVerses) {
-                if (v.highlightColor != null) {
+                // 2. Restore Highlights
+                // Clear current highlights first
+                // 트랜잭션 안에서는 Flow 대신 일회성 suspend 쿼리를 쓴다.
+                for (v in bibleDao.getHighlightedVerses()) {
                     v.highlightColor = null
                     bibleDao.updateVerse(v)
                 }
-            }
-            if (backupObj.has("highlights")) {
-                val highlightsArr = backupObj.getJSONArray("highlights")
-                for (i in 0 until highlightsArr.length()) {
-                    val hObj = highlightsArr.getJSONObject(i)
-                    val book = hObj.getString("book")
-                    val chapter = hObj.getInt("chapter")
-                    val verse = hObj.getInt("verse")
-                    val color = hObj.getString("color")
+                if (backupObj.has("highlights")) {
+                    val highlightsArr = backupObj.getJSONArray("highlights")
+                    for (i in 0 until highlightsArr.length()) {
+                        val hObj = highlightsArr.getJSONObject(i)
+                        val book = hObj.getString("book")
+                        val chapter = hObj.getInt("chapter")
+                        val verse = hObj.getInt("verse")
+                        val color = hObj.getString("color")
 
-                    val matchedVerses = bibleDao.getVersesByBookChapter(book, chapter)
-                    val target = matchedVerses.find { it.verse == verse }
-                    if (target != null) {
-                        target.highlightColor = color
-                        bibleDao.updateVerse(target)
+                        val matchedVerses = bibleDao.getVersesByBookChapter(book, chapter)
+                        val target = matchedVerses.find { it.verse == verse }
+                        if (target != null) {
+                            target.highlightColor = color
+                            bibleDao.updateVerse(target)
+                        }
                     }
                 }
-            }
 
-            // 3. Restore Logs
-            if (backupObj.has("logs")) {
-                userDao.deleteAllLogs()
-                val logsArr = backupObj.getJSONArray("logs")
-                val logsList = mutableListOf<ReadingLog>()
-                for (i in 0 until logsArr.length()) {
-                    val lObj = logsArr.getJSONObject(i)
-                    logsList.add(ReadingLog(
-                        dateString = lObj.getString("dateString"),
-                        countVerses = lObj.getInt("countVerses"),
-                        countChapters = lObj.getInt("countChapters"),
-                        sessionDurationSec = lObj.getLong("duration")
-                    ))
+                // 3. Restore Logs
+                if (backupObj.has("logs")) {
+                    userDao.deleteAllLogs()
+                    val logsArr = backupObj.getJSONArray("logs")
+                    val logsList = mutableListOf<ReadingLog>()
+                    for (i in 0 until logsArr.length()) {
+                        val lObj = logsArr.getJSONObject(i)
+                        logsList.add(ReadingLog(
+                            dateString = lObj.getString("dateString"),
+                            countVerses = lObj.getInt("countVerses"),
+                            countChapters = lObj.getInt("countChapters"),
+                            sessionDurationSec = lObj.getLong("duration")
+                        ))
+                    }
+                    userDao.insertLogs(logsList)
                 }
-                userDao.insertLogs(logsList)
-            }
 
-            // 4. Restore Goals
-            if (backupObj.has("goal")) {
-                val gObj = backupObj.getJSONObject("goal")
-                val goal = ReadingGoal(
-                    targetChapters = gObj.getInt("target"),
-                    completedChapters = gObj.getInt("completed"),
-                    lastActiveDateString = gObj.optString("lastActive", "")
-                )
-                userDao.insertGoal(goal)
-            }
+                // 4. Restore Goals
+                if (backupObj.has("goal")) {
+                    val gObj = backupObj.getJSONObject("goal")
+                    val goal = ReadingGoal(
+                        targetChapters = gObj.getInt("target"),
+                        completedChapters = gObj.getInt("completed"),
+                        lastActiveDateString = gObj.optString("lastActive", "")
+                    )
+                    userDao.insertGoal(goal)
+                }
 
-            // 5. Restore Study module (Goal 1~3 데이터 전체). 누락된 백업이면 건너뛴다.
-            if (backupObj.has("study") && !backupObj.isNull("study")) {
-                StudyBackup.importFrom(
-                    database,
-                    backupObj.getJSONObject("study"),
-                    wipeBeforeImport = wipeStudyFirst
-                )
+                // 5. Restore Study module (Goal 1~3 데이터 전체). 누락된 백업이면 건너뛴다.
+                if (backupObj.has("study") && !backupObj.isNull("study")) {
+                    StudyBackup.importFrom(
+                        database,
+                        backupObj.getJSONObject("study"),
+                        wipeBeforeImport = wipeStudyFirst
+                    )
+                }
             }
 
             true

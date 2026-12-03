@@ -1,5 +1,15 @@
 # Veritas Bible 진행 기록
 
+## 2026-12-03 - 데이터 손실·검색·본문 이동 결함 수정 (#62)
+
+- GitHub Issue #62 생성.
+- 성경 가져오기: 일부만 들어간 DB도 감지해 빠진 절만 이어서 채우도록 수정(기존 절·하이라이트·절 id 보존), 동시 실행은 Mutex로 직렬화.
+- 백업 복원: 전체를 `withTransaction`으로 묶어 손상 백업이면 롤백(기존 메모·하이라이트·기록 유지).
+- 검색: LIKE 특수문자(`%`, `_`, `\`) 이스케이프.
+- 검색 결과·메모의 본문 이동이 항상 1장으로 가던 경합 수정(`selectBook(book, chapter)`).
+- PR용 최소 CI `.github/workflows/android-ci.yml` 추가(testDebugUnitTest + assembleDebug, JDK 21).
+- 회귀 테스트: `BibleDataLogicTest`(JVM), `BibleRepositoryTest`(Robolectric).
+
 ## 2026-11-27 - Play 업로드 CI 워크플로 추가
 
 - GitHub Issue #60 `Play 업로드 CI 워크플로 추가` 생성.

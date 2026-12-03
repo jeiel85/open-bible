@@ -183,8 +183,7 @@ fun SearchScreen(
                                 verse = verse,
                                 query = searchQuery,
                                 onClick = {
-                                    viewModel.selectBook(verse.book)
-                                    viewModel.selectChapter(verse.chapter)
+                                    viewModel.selectBook(verse.book, verse.chapter)
                                     onNavigateToReader()
                                 }
                             )

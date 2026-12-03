@@ -3,24 +3,53 @@ package com.veritasbible.app.data
 import android.content.Context
 import android.util.JsonReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStreamReader
 
 object BibleDataPrepopulator {
     private const val ASSET_NAME = "bible.json"
-    private const val EXPECTED_VERSE_COUNT = 31105
+    const val EXPECTED_VERSE_COUNT = 31105
     private const val BATCH_SIZE = 1000
 
+    /** 앱 시작(init)과 설정의 다시 가져오기가 동시에 돌아 절이 중복 삽입되는 것을 막는다. */
+    private val populateLock = Mutex()
+
+    /**
+     * 내장 성경이 전부 들어 있지 않으면 채워야 한다.
+     * 0 뿐 아니라, 첫 실행 가져오기가 중간에 끊겨(프로세스 종료 등) 일부만 들어간 상태도 포함한다.
+     */
+    fun needsPrepopulation(verseCount: Int): Boolean = verseCount < EXPECTED_VERSE_COUNT
+
+    /** (책, 장, 절)을 하나의 키로 묶는다. 이미 들어간 절을 건너뛰는 데 쓴다. */
+    fun verseKey(bookId: Int, chapter: Int, verse: Int): Long =
+        bookId.toLong() * 1_000_000L + chapter.toLong() * 1_000L + verse.toLong()
+
+    /**
+     * 비어 있거나 일부만 들어간 성경 테이블을 채운다. 이미 있는 절은 건너뛰므로
+     * 하이라이트(같은 행에 저장됨)와 절 id(메모가 참조함)는 그대로 보존된다.
+     */
     suspend fun prepopulateIfEmpty(
         context: Context,
         bibleDao: BibleDao,
         onProgress: suspend (Float, String) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
-        if (bibleDao.countVerses() > 0) {
-            onProgress(1f, "")
-            return@withContext
+        populateLock.withLock {
+            val existingCount = bibleDao.countVerses()
+            if (!needsPrepopulation(existingCount)) {
+                onProgress(1f, "")
+                return@withLock
+            }
+            val existingKeys: Set<Long> = if (existingCount == 0) {
+                emptySet()
+            } else {
+                bibleDao.getVerseKeys().mapTo(HashSet(existingCount * 2)) {
+                    verseKey(it.bookId, it.chapter, it.verse)
+                }
+            }
+            loadFromAssets(context, bibleDao, existingKeys, onProgress)
         }
-        loadFromAssets(context, bibleDao, onProgress)
     }
 
     /**
@@ -75,6 +104,7 @@ object BibleDataPrepopulator {
     private suspend fun loadFromAssets(
         context: Context,
         bibleDao: BibleDao,
+        existingKeys: Set<Long>,
         onProgress: suspend (Float, String) -> Unit,
     ) {
         val bookLookup = HashMap<Int, Pair<String, String>>(66)
@@ -85,7 +115,7 @@ object BibleDataPrepopulator {
                 while (reader.hasNext()) {
                     when (reader.nextName()) {
                         "books" -> readBooks(reader, bookLookup)
-                        "verses" -> readVerses(reader, bookLookup, bibleDao, onProgress)
+                        "verses" -> readVerses(reader, bookLookup, bibleDao, existingKeys, onProgress)
                         else -> reader.skipValue()
                     }
                 }
@@ -125,10 +155,12 @@ object BibleDataPrepopulator {
         reader: JsonReader,
         bookLookup: Map<Int, Pair<String, String>>,
         bibleDao: BibleDao,
+        existingKeys: Set<Long>,
         onProgress: suspend (Float, String) -> Unit,
     ) {
         val batch = ArrayList<BibleVerse>(BATCH_SIZE)
-        var inserted = 0
+        // 진행률은 이미 들어 있던 절까지 포함해 센다(이어 가져오기에서도 0% 부터 다시 시작하지 않도록).
+        var inserted = existingKeys.size
         reader.beginArray()
         while (reader.hasNext()) {
             var b = 0
@@ -152,6 +184,7 @@ object BibleDataPrepopulator {
             reader.endObject()
 
             val names = bookLookup[b] ?: continue
+            if (verseKey(b, c, v) in existingKeys) continue
             batch.add(
                 BibleVerse(
                     book = names.first,
