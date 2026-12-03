@@ -37,9 +37,10 @@ class BibleDataLogicTest {
 
     @Test
     fun escapeLikePattern_escapesWildcardsAndEscapeChar() {
-        assertEquals("50\%", escapeLikePattern("50%"))
-        assertEquals("a\_b", escapeLikePattern("a_b"))
-        assertEquals("c\\d", escapeLikePattern("c\d"))
+        val bs = 92.toChar().toString() // 백슬래시
+        assertEquals("50${bs}%", escapeLikePattern("50%"))
+        assertEquals("a${bs}_b", escapeLikePattern("a_b"))
+        assertEquals("c${bs}${bs}d", escapeLikePattern("c${bs}d"))
         assertEquals("하나님의 사랑", escapeLikePattern("하나님의 사랑"))
         assertEquals("it's", escapeLikePattern("it's"))
     }

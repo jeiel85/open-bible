@@ -53,18 +53,19 @@ class BibleRepositoryTest {
 
     @Test
     fun search_treatsPercentAndUnderscoreLiterally() = runTest {
+        val bs = 92.toChar().toString() // 백슬래시
         db.bibleDao().insertVerses(
             listOf(
                 verse(1, 1, 1, "100% 순종"),
                 verse(1, 1, 2, "a_b"),
                 verse(1, 1, 3, "abc 평범한 구절"),
-                verse(1, 1, 4, "c\d"),
+                verse(1, 1, 4, "c${bs}d"),
             )
         )
 
         assertEquals(listOf("a_b"), repository.searchVerses("_").first().map { it.text })
         assertEquals(listOf("100% 순종"), repository.searchVerses("%").first().map { it.text })
-        assertEquals(listOf("c\d"), repository.searchVerses("\\").first().map { it.text })
+        assertEquals(listOf("c${bs}d"), repository.searchVerses(bs).first().map { it.text })
         assertEquals(listOf("abc 평범한 구절"), repository.searchVerses("평범").first().map { it.text })
     }
 
